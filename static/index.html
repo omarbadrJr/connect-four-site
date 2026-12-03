@@ -3,15 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Connect Four — Python Minimax &amp; Alpha-Beta</title>
+    <title>Connect Four — Architectural Tournament Engine</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/static/styles.css" />
-    <script src="https://unpkg.com/lenis@1.1.18/dist/lenis.min.js" defer></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.min.js"
+      defer
+    ></script>
     <script
       src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.2/anime.min.js"
       defer
@@ -19,129 +22,190 @@
     <script src="/static/app.js" defer></script>
   </head>
   <body>
-    <div class="page-shell">
-      <header class="site-header anim-enter">
-        <div class="title-block">
-          <div class="eyebrow">Tabletop Strategy</div>
-          <h1>Connect Four</h1>
-          <p class="subtitle">Python Minimax &amp; Alpha-Beta Engine</p>
-        </div>
-        <div class="legend" aria-label="Player disc colors">
-          <span class="legend-item">
-            <span class="legend-dot human" aria-hidden="true"></span>
-            You
-          </span>
-          <span class="legend-item">
-            <span class="legend-dot ai" aria-hidden="true"></span>
-            AI
-          </span>
-        </div>
-      </header>
+    <div class="page-frame">
+      <section class="arena-grid" aria-label="Connect Four game arena">
+        <div class="stage-column">
+          <div id="rail-track" class="rail-track" aria-hidden="true">
+            <div id="rail-token" class="rail-token human"></div>
+          </div>
 
-      <section class="controls-card anim-enter" aria-label="Game controls">
-        <div class="control-group">
-          <span class="control-label">Difficulty</span>
-          <div class="pill-group" role="group" aria-label="Difficulty level">
-            <button type="button" class="pill-btn" data-difficulty="easy">Easy</button>
-            <button type="button" class="pill-btn is-active" data-difficulty="medium">
-              Medium
-            </button>
-            <button type="button" class="pill-btn" data-difficulty="hard">Hard</button>
+          <div id="board-frame" class="board-frame">
+            <div
+              id="board"
+              class="board"
+              role="grid"
+              aria-label="Connect Four 6 by 7 board"
+            >
+              <svg
+                id="win-svg"
+                class="win-svg"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <line id="win-line" class="win-line" x1="0" y1="0" x2="0" y2="0" />
+              </svg>
+            </div>
+          </div>
+
+          <div class="frame-base" aria-hidden="true">
+            <div class="frame-foot left"></div>
+            <div id="release-bar" class="release-bar">
+              <span class="release-grip"></span>
+            </div>
+            <div class="frame-foot right"></div>
+          </div>
+
+          <div class="keyboard-hint">
+            Use columns 1–7 or arrow keys + Enter to drop a token, R to clear.
           </div>
         </div>
 
-        <div class="control-group">
-          <span class="control-label">First Move</span>
-          <div class="pill-group" role="group" aria-label="First player">
-            <button type="button" class="pill-btn is-active" data-starter="human">
-              You First
-            </button>
-            <button type="button" class="pill-btn" data-starter="ai">AI First</button>
-          </div>
-        </div>
+        <aside class="command-rail" aria-label="Game controls and telemetry">
+          <header class="rail-section rail-title">
+            <h1>Connect Four</h1>
+            <p class="subtitle">Python Minimax and Alpha-Beta engine</p>
+          </header>
 
-        <div class="control-actions">
-          <button type="button" id="new-game-btn" class="action-btn primary">
-            New Game
-          </button>
-          <button
-            type="button"
-            id="inspector-toggle-btn"
-            class="action-btn secondary"
-            aria-expanded="false"
-            aria-controls="inspector-panel"
+          <div
+            id="status-row"
+            class="rail-section status-row"
+            role="status"
+            aria-live="polite"
           >
-            Under the Hood
-          </button>
-        </div>
+            <span id="status-token" class="status-token human" aria-hidden="true"></span>
+            <span id="status-text">Your turn — select a column.</span>
+          </div>
+
+          <div class="rail-section tally-row" aria-label="Session score">
+            <div class="tally-cell">
+              <span class="tally-label">
+                <span class="tally-swatch human" aria-hidden="true"></span>
+                You
+              </span>
+              <span id="score-human" class="tally-value">0</span>
+            </div>
+            <div class="tally-cell">
+              <span class="tally-label">Draws</span>
+              <span id="score-draw" class="tally-value">0</span>
+            </div>
+            <div class="tally-cell">
+              <span class="tally-label">
+                <span class="tally-swatch ai" aria-hidden="true"></span>
+                AI
+              </span>
+              <span id="score-ai" class="tally-value">0</span>
+            </div>
+          </div>
+
+          <div class="rail-section control-block">
+            <div class="block-heading">Difficulty</div>
+            <div class="segmented" role="group" aria-label="Difficulty level">
+              <button type="button" class="seg-btn" data-difficulty="easy">
+                <span>Easy</span>
+                <span class="seg-depth">K=2</span>
+              </button>
+              <button type="button" class="seg-btn is-active" data-difficulty="medium">
+                <span>Medium</span>
+                <span class="seg-depth">K=4</span>
+              </button>
+              <button type="button" class="seg-btn" data-difficulty="hard">
+                <span>Hard</span>
+                <span class="seg-depth">K=5</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="rail-section control-block">
+            <div class="block-heading">First move</div>
+            <div class="segmented two-col" role="group" aria-label="First move">
+              <button type="button" class="seg-btn is-active" data-starter="human">
+                You
+              </button>
+              <button type="button" class="seg-btn" data-starter="ai">AI</button>
+            </div>
+          </div>
+
+          <div class="rail-section action-row">
+            <button type="button" id="clear-board-btn" class="btn-primary">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2.5 8a5.5 5.5 0 1 0 1.4-3.67M2.5 2.75v2.5h2.5"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              Clear Board
+            </button>
+            <button type="button" id="inspect-tree-btn" class="btn-secondary">
+              Inspect Tree
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M8 3.25v9.5m0 0-3.75-3.75M8 12.75l3.75-3.75"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
+          </div>
+
+          <div class="rail-section telemetry-block">
+            <label class="pruning-row" for="pruning-toggle">
+              <span class="pruning-text">Alpha-Beta pruning</span>
+              <span class="switch-wrap">
+                <input type="checkbox" id="pruning-toggle" checked />
+                <span class="switch-track" aria-hidden="true">
+                  <span class="switch-thumb"></span>
+                </span>
+              </span>
+            </label>
+
+            <div class="telemetry-grid">
+              <div class="tele-cell">
+                <span class="tele-label">Move time</span>
+                <span id="metric-time" class="tele-value">—</span>
+              </div>
+              <div class="tele-cell">
+                <span class="tele-label">Nodes</span>
+                <span id="metric-nodes" class="tele-value">—</span>
+              </div>
+              <div class="tele-cell">
+                <span class="tele-label">Depth</span>
+                <span id="metric-depth" class="tele-value">—</span>
+              </div>
+              <div class="tele-cell">
+                <span class="tele-label">Score</span>
+                <span id="metric-score" class="tele-value">—</span>
+              </div>
+            </div>
+          </div>
+        </aside>
       </section>
 
-      <main class="game-stage anim-enter">
-        <div id="status-banner" class="status-banner" role="status" aria-live="polite">
-          <span id="status-dot" class="status-dot human" aria-hidden="true"></span>
-          <span id="status-text">Your turn — pick a column to drop a disc.</span>
+      <section id="tree-deck" class="tree-deck" aria-label="Search tree deck">
+        <div class="deck-progress-track" aria-hidden="true">
+          <div id="deck-progress" class="deck-progress-fill"></div>
         </div>
 
-        <div class="board-wrapper">
-          <div id="hover-row" class="hover-row" aria-hidden="true"></div>
-          <div
-            id="board"
-            class="board"
-            role="grid"
-            aria-label="Connect Four 6 by 7 board"
-          ></div>
-          <div class="board-stand" aria-hidden="true"></div>
-        </div>
-      </main>
-
-      <section
-        id="inspector-panel"
-        class="inspector-panel"
-        aria-label="AI search inspector"
-        hidden
-      >
-        <div class="inspector-header">
+        <div class="deck-header">
           <div>
-            <h2>Under the Hood</h2>
-            <p class="inspector-subtitle">
-              Live telemetry from the Python <code>Minimax</code> search engine
+            <h2>Search Tree Deck</h2>
+            <p class="deck-subtitle">
+              Recorded Minimax node expansion from the latest AI turn
             </p>
           </div>
-
-          <label class="switch-control" for="pruning-toggle">
-            <input type="checkbox" id="pruning-toggle" checked />
-            <span class="switch-track" aria-hidden="true">
-              <span class="switch-thumb"></span>
-            </span>
-            <span id="pruning-label" class="switch-label">Alpha-Beta Pruning: On</span>
-          </label>
-        </div>
-
-        <div class="metrics-grid">
-          <div class="metric-card">
-            <span class="metric-label">Last Move Time</span>
-            <span id="metric-time" class="metric-value">—</span>
-          </div>
-          <div class="metric-card">
-            <span class="metric-label">Nodes Expanded</span>
-            <span id="metric-nodes" class="metric-value">—</span>
-          </div>
-          <div class="metric-card">
-            <span class="metric-label">Search Depth</span>
-            <span id="metric-depth" class="metric-value">—</span>
-          </div>
-          <div class="metric-card">
-            <span class="metric-label">Eval Score</span>
-            <span id="metric-score" class="metric-value">—</span>
+          <div class="deck-summary">
+            <span id="deck-mode" class="deck-stat">Alpha-Beta pruning</span>
+            <span id="deck-nodes" class="deck-stat">0 nodes</span>
+            <span id="deck-latency" class="deck-stat">—</span>
           </div>
         </div>
 
-        <div class="tree-box">
-          <div class="tree-box-header">
-            <span>Minimax Decision Tree</span>
-            <span id="tree-meta" class="tree-meta">Waiting for AI move</span>
-          </div>
-          <pre id="tree-log" class="tree-log" data-lenis-prevent>No search recorded yet. Make a move to inspect the tree.</pre>
+        <div class="tree-log-shell">
+          <pre id="tree-log" class="tree-log" data-lenis-prevent>Waiting for the first AI move to record search nodes.</pre>
         </div>
       </section>
     </div>
