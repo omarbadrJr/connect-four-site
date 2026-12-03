@@ -4,18 +4,28 @@
   const EMPTY = 0;
   const HUMAN = 1;
   const AI = 2;
+  const SVG_NS = "http://www.w3.org/2000/svg";
 
   const state = {
     grid: createEmptyGrid(),
     difficulty: "medium",
     starter: "human",
     usePruning: true,
+    soundEnabled: true,
     isThinking: false,
     isResetting: false,
     gameOver: false,
     pointerInBoard: false,
     activeCol: 3,
     gameId: 0,
+    lastMove: null,
+    lastEvalScore: null,
+    lastTreeLines: [],
+    lastTelemetry: null,
+    lastAiSnapshot: null,
+    lastOutcome: null,
+    treeFilter: "all",
+    history: [],
     scores: {
       human: 0,
       draw: 0,
@@ -24,12 +34,18 @@
   };
 
   const boardFrameEl = document.getElementById("board-frame");
+  const discLayerEl = document.getElementById("disc-layer");
+  const faceplateEl = document.getElementById("board-faceplate");
   const boardEl = document.getElementById("board");
   const railTrackEl = document.getElementById("rail-track");
   const railTokenEl = document.getElementById("rail-token");
   const releaseBarEl = document.getElementById("release-bar");
   const winSvgEl = document.getElementById("win-svg");
   const winLineEl = document.getElementById("win-line");
+
+  const evalBarEl = document.getElementById("eval-bar");
+  const evalAiFillEl = document.getElementById("eval-ai-fill");
+  const evalLabelEl = document.getElementById("eval-label");
 
   const statusRowEl = document.getElementById("status-row");
   const statusTokenEl = document.getElementById("status-token");
@@ -41,8 +57,12 @@
 
   const difficultyBtns = Array.from(document.querySelectorAll("[data-difficulty]"));
   const starterBtns = Array.from(document.querySelectorAll("[data-starter]"));
+  const undoBtn = document.getElementById("undo-btn");
   const clearBoardBtn = document.getElementById("clear-board-btn");
   const inspectTreeBtn = document.getElementById("inspect-tree-btn");
+  const soundToggleBtn = document.getElementById("sound-toggle-btn");
+  const soundIconOnEl = document.getElementById("sound-icon-on");
+  const soundIconOffEl = document.getElementById("sound-icon-off");
   const pruningToggleEl = document.getElementById("pruning-toggle");
 
   const metricTimeEl = document.getElementById("metric-time");
@@ -57,13 +77,32 @@
   const deckLatencyEl = document.getElementById("deck-latency");
   const treeLogEl = document.getElementById("tree-log");
 
+  const filterBtns = Array.from(document.querySelectorAll("[data-tree-filter]"));
+  const countAllEl = document.getElementById("count-all");
+  const countPrunedEl = document.getElementById("count-pruned");
+  const countTerminalEl = document.getElementById("count-terminal");
+  const countTtEl = document.getElementById("count-tt");
+
+  const compareBtn = document.getElementById("compare-btn");
+  const compareStripEl = document.getElementById("compare-strip");
+  const cmpAbEl = document.getElementById("cmp-ab");
+  const cmpNoAbEl = document.getElementById("cmp-noab");
+  const cmpReductionEl = document.getElementById("cmp-reduction");
+  const cmpSpeedupEl = document.getElementById("cmp-speedup");
+
   const cellEls = [];
+  const discSlotEls = [];
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   let lenis = null;
   let scanTimer = null;
+  let audioCtx = null;
 
   function createEmptyGrid() {
     return Array.from({ length: ROWS }, () => Array(COLS).fill(EMPTY));
+  }
+
+  function cloneGrid(grid) {
+    return grid.map((row) => row.slice());
   }
 
   function prefersReducedMotion() {
@@ -72,6 +111,66 @@
 
   function hasAnime() {
     return typeof window.anime === "function";
+  }
+
+  function getAudioContext() {
+    if (!state.soundEnabled) return null;
+    try {
+      if (!audioCtx) {
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return null;
+        audioCtx = new Ctor();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  function playTone(freqStart, freqEnd, durationSec, gainPeak, type = "triangle", delaySec = 0) {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime + delaySec;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + durationSec);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + durationSec + 0.02);
+    } catch {
+      // Audio playback is optional enhancement
+    }
+  }
+
+  function playDropSound(row, delayMs = 0) {
+    const delaySec = Math.max(0, delayMs / 1000);
+    const pitchBase = 175 + (ROWS - row) * 14;
+    playTone(pitchBase, 78, 0.075, 0.14, "triangle", delaySec);
+    playTone(pitchBase * 1.45, 110, 0.045, 0.06, "sine", delaySec + 0.075);
+  }
+
+  function playReleaseSound() {
+    playTone(240, 95, 0.16, 0.11, "triangle", 0);
+    playTone(180, 72, 0.14, 0.08, "sine", 0.07);
+  }
+
+  function playWinSound(isHuman) {
+    const notes = isHuman ? [440, 554.37, 659.25] : [392, 493.88, 587.33];
+    notes.forEach((freq, idx) => {
+      playTone(freq, freq * 1.01, 0.22, 0.09, "sine", idx * 0.085);
+    });
   }
 
   function initLenis() {
@@ -99,13 +198,21 @@
   }
 
   function buildBoardDom() {
-    const cells = boardEl.querySelectorAll(".cell");
-    for (const c of cells) c.remove();
+    const oldCells = boardEl.querySelectorAll(".cell");
+    for (const c of oldCells) c.remove();
+    discLayerEl.innerHTML = "";
     cellEls.length = 0;
+    discSlotEls.length = 0;
 
     for (let r = 0; r < ROWS; r += 1) {
       const rowCells = [];
+      const rowSlots = [];
       for (let c = 0; c < COLS; c += 1) {
+        const slot = document.createElement("div");
+        slot.className = "disc-slot";
+        discLayerEl.appendChild(slot);
+        rowSlots.push(slot);
+
         const cell = document.createElement("button");
         cell.type = "button";
         cell.className = "cell";
@@ -122,6 +229,7 @@
         rowCells.push(cell);
       }
       cellEls.push(rowCells);
+      discSlotEls.push(rowSlots);
     }
 
     boardEl.addEventListener("mouseenter", () => {
@@ -130,10 +238,91 @@
 
     boardEl.addEventListener("mouseleave", () => {
       state.pointerInBoard = false;
+      clearTargetSlotHighlight();
       if (!state.isThinking && !state.gameOver) {
         hideRailToken();
       }
     });
+  }
+
+  function syncBoardFaceplate() {
+    const width = boardEl.offsetWidth;
+    const height = boardEl.offsetHeight;
+    if (!width || !height) return;
+
+    faceplateEl.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    faceplateEl.innerHTML = "";
+
+    const defs = document.createElementNS(SVG_NS, "defs");
+
+    const grad = document.createElementNS(SVG_NS, "linearGradient");
+    grad.setAttribute("id", "board-cobalt-grad");
+    grad.setAttribute("x1", "0");
+    grad.setAttribute("y1", "0");
+    grad.setAttribute("x2", "0");
+    grad.setAttribute("y2", "1");
+
+    const stops = [
+      ["0%", "#1c4b7a"],
+      ["14%", "#123458"],
+      ["100%", "#123458"],
+    ];
+    for (const [offset, color] of stops) {
+      const stop = document.createElementNS(SVG_NS, "stop");
+      stop.setAttribute("offset", offset);
+      stop.setAttribute("stop-color", color);
+      grad.appendChild(stop);
+    }
+    defs.appendChild(grad);
+
+    const mask = document.createElementNS(SVG_NS, "mask");
+    mask.setAttribute("id", "board-cutouts");
+
+    const maskBg = document.createElementNS(SVG_NS, "rect");
+    maskBg.setAttribute("width", String(width));
+    maskBg.setAttribute("height", String(height));
+    maskBg.setAttribute("fill", "white");
+    mask.appendChild(maskBg);
+
+    const rimGroup = document.createElementNS(SVG_NS, "g");
+
+    for (let r = 0; r < ROWS; r += 1) {
+      for (let c = 0; c < COLS; c += 1) {
+        const cell = cellEls[r]?.[c];
+        if (!cell) continue;
+        const cx = cell.offsetLeft + cell.offsetWidth / 2;
+        const cy = cell.offsetTop + cell.offsetHeight / 2;
+        const radius = Math.max(4, cell.offsetWidth / 2 - 0.5);
+
+        const hole = document.createElementNS(SVG_NS, "circle");
+        hole.setAttribute("cx", String(cx));
+        hole.setAttribute("cy", String(cy));
+        hole.setAttribute("r", String(radius));
+        hole.setAttribute("fill", "black");
+        mask.appendChild(hole);
+
+        const rim = document.createElementNS(SVG_NS, "circle");
+        rim.setAttribute("cx", String(cx));
+        rim.setAttribute("cy", String(cy));
+        rim.setAttribute("r", String(radius));
+        rim.setAttribute("fill", "none");
+        rim.setAttribute("stroke", "rgba(11, 31, 54, 0.45)");
+        rim.setAttribute("stroke-width", "1.5");
+        rimGroup.appendChild(rim);
+      }
+    }
+
+    defs.appendChild(mask);
+    faceplateEl.appendChild(defs);
+
+    const plate = document.createElementNS(SVG_NS, "rect");
+    plate.setAttribute("width", String(width));
+    plate.setAttribute("height", String(height));
+    plate.setAttribute("rx", "12");
+    plate.setAttribute("fill", "url(#board-cobalt-grad)");
+    plate.setAttribute("mask", "url(#board-cutouts)");
+    faceplateEl.appendChild(plate);
+    faceplateEl.appendChild(rimGroup);
   }
 
   function getColumnCenterX(col) {
@@ -212,17 +401,28 @@
     }
   }
 
+  function clearTargetSlotHighlight() {
+    for (let r = 0; r < ROWS; r += 1) {
+      for (let c = 0; c < COLS; c += 1) {
+        cellEls[r][c].classList.remove("is-target-slot", "is-column-hovered");
+      }
+    }
+  }
+
   function setActiveColumn(col) {
     state.activeCol = col;
     if (state.isThinking || state.gameOver || state.isResetting) return;
 
+    const landingRow = getLandingRow(state.grid, col);
     for (let r = 0; r < ROWS; r += 1) {
       for (let c = 0; c < COLS; c += 1) {
-        cellEls[r][c].classList.toggle("is-column-hovered", c === col);
+        const cell = cellEls[r][c];
+        cell.classList.toggle("is-column-hovered", c === col);
+        cell.classList.toggle("is-target-slot", c === col && r === landingRow);
       }
     }
 
-    if (state.grid[0][col] === EMPTY) {
+    if (landingRow >= 0) {
       moveRailToken(col, HUMAN, false);
     } else {
       hideRailToken();
@@ -279,16 +479,37 @@
     return [];
   }
 
-  function renderDisc(row, col, player, onLanded = null) {
-    const cell = cellEls[row][col];
-    cell.innerHTML = "";
-    cell.classList.add("is-occupied");
+  function applyLastMoveMarker(lastMove) {
+    for (let r = 0; r < ROWS; r += 1) {
+      for (let c = 0; c < COLS; c += 1) {
+        const disc = discSlotEls[r][c].querySelector(".disc");
+        if (disc) {
+          disc.classList.toggle(
+            "is-last-move",
+            Boolean(lastMove && lastMove.row === r && lastMove.col === c)
+          );
+        }
+      }
+    }
+  }
 
+  function renderDisc(row, col, player, onLanded = null, animateDrop = true) {
+    const cell = cellEls[row][col];
+    const slot = discSlotEls[row][col];
+    cell.classList.add("is-occupied");
+    cell.classList.remove("is-target-slot");
+
+    slot.innerHTML = "";
     const disc = document.createElement("div");
     disc.className = `disc ${player === HUMAN ? "human" : "ai"}`;
-    cell.appendChild(disc);
+    slot.appendChild(disc);
 
-    if (prefersReducedMotion() || !hasAnime()) {
+    if (player === AI) {
+      state.lastMove = { row, col };
+      applyLastMoveMarker(state.lastMove);
+    }
+
+    if (!animateDrop || prefersReducedMotion() || !hasAnime()) {
       disc.style.opacity = "1";
       if (onLanded) onLanded();
       return;
@@ -298,6 +519,8 @@
     const step = cellRect.height > 0 ? cellRect.height + 8 : 68;
     const startY = -(row + 1.4) * step;
     const duration = Math.round(190 + Math.sqrt(row + 1) * 95);
+
+    playDropSound(row, duration - 12);
 
     window.anime
       .timeline({
@@ -335,6 +558,20 @@
       delay: duration - 20,
       easing: "easeOutQuad",
     });
+  }
+
+  function renderGridInstant(grid, lastMove) {
+    clearBoardDomImmediately();
+    for (let r = 0; r < ROWS; r += 1) {
+      for (let c = 0; c < COLS; c += 1) {
+        const val = grid[r][c];
+        if (val !== EMPTY) {
+          renderDisc(r, c, val, null, false);
+        }
+      }
+    }
+    state.lastMove = lastMove ? { ...lastMove } : null;
+    applyLastMoveMarker(state.lastMove);
   }
 
   function resetWinSvg() {
@@ -379,25 +616,27 @@
     });
   }
 
-  function highlightWinningCells(cells) {
+  function highlightWinningCells(cells, isHumanWin) {
     const winSet = new Set(cells.map(([r, c]) => `${r},${c}`));
     const winningDiscs = [];
 
     for (let r = 0; r < ROWS; r += 1) {
       for (let c = 0; c < COLS; c += 1) {
         const cell = cellEls[r][c];
+        const slot = discSlotEls[r][c];
         if (!cell.classList.contains("is-occupied")) continue;
         if (winSet.has(`${r},${c}`)) {
-          cell.classList.add("is-winning");
-          const disc = cell.querySelector(".disc");
+          slot.classList.add("is-winning");
+          const disc = slot.querySelector(".disc");
           if (disc) winningDiscs.push(disc);
         } else {
-          cell.classList.add("is-dimmed");
+          slot.classList.add("is-dimmed");
         }
       }
     }
 
     drawWinningLine(cells);
+    playWinSound(isHumanWin);
 
     if (winningDiscs.length > 0 && !prefersReducedMotion() && hasAnime()) {
       window.anime({
@@ -418,15 +657,16 @@
     for (let r = 0; r < ROWS; r += 1) {
       for (let c = 0; c < COLS; c += 1) {
         const cell = cellEls[r][c];
-        const disc = cell.querySelector(".disc");
+        const slot = discSlotEls[r][c];
+        const disc = slot.querySelector(".disc");
         if (disc && hasAnime()) window.anime.remove(disc);
-        cell.innerHTML = "";
+        slot.innerHTML = "";
+        slot.classList.remove("is-winning", "is-dimmed");
         cell.classList.remove(
           "is-occupied",
-          "is-winning",
-          "is-dimmed",
           "is-disabled",
-          "is-column-hovered"
+          "is-column-hovered",
+          "is-target-slot"
         );
       }
     }
@@ -436,7 +676,7 @@
     const discs = [];
     for (let r = ROWS - 1; r >= 0; r -= 1) {
       for (let c = 0; c < COLS; c += 1) {
-        const disc = cellEls[r][c].querySelector(".disc");
+        const disc = discSlotEls[r][c].querySelector(".disc");
         if (disc) {
           if (hasAnime()) window.anime.remove(disc);
           discs.push(disc);
@@ -451,6 +691,7 @@
     }
 
     resetWinSvg();
+    playReleaseSound();
     state.isResetting = true;
     updateBoardInteractivity();
 
@@ -510,6 +751,39 @@
     scoreAiEl.textContent = String(state.scores.ai);
   }
 
+  function updateEvalBar(score) {
+    state.lastEvalScore = score;
+    let aiPercent = 50;
+    let label = "0";
+
+    if (score === "INF") {
+      aiPercent = 100;
+      label = "AI";
+    } else if (score === "-INF") {
+      aiPercent = 0;
+      label = "YOU";
+    } else if (typeof score === "number" && Number.isFinite(score)) {
+      aiPercent = Math.round((50 + 46 * Math.tanh(score / 180)) * 10) / 10;
+      label = score > 0 ? `+${score}` : String(score);
+    }
+
+    evalLabelEl.textContent = label;
+    evalBarEl.setAttribute("aria-valuenow", String(Math.round(aiPercent)));
+
+    if (prefersReducedMotion() || !hasAnime()) {
+      evalAiFillEl.style.height = `${aiPercent}%`;
+      return;
+    }
+
+    window.anime.remove(evalAiFillEl);
+    window.anime({
+      targets: evalAiFillEl,
+      height: `${aiPercent}%`,
+      duration: 380,
+      easing: "easeOutExpo",
+    });
+  }
+
   function updateBoardInteractivity() {
     const locked = state.isThinking || state.gameOver || state.isResetting;
     boardEl.classList.toggle("is-locked", state.isThinking);
@@ -520,20 +794,99 @@
         cellEls[r][c].classList.toggle("is-disabled", locked || colFull);
       }
     }
+
+    undoBtn.disabled = state.isThinking || state.isResetting || state.history.length === 0;
+    compareBtn.disabled =
+      state.isThinking ||
+      state.isResetting ||
+      !state.lastAiSnapshot ||
+      !state.lastAiSnapshot.usedPruning;
+  }
+
+  function classifyTreeLine(line) {
+    if (line.includes("PRUNED")) return "pruned";
+    if (line.includes("IMMEDIATE") || line.includes("TERMINAL")) return "terminal";
+    if (line.includes("TT-HIT")) return "tt";
+    if (line.includes("LEAF")) return "leaf";
+    return "default";
+  }
+
+  function renderTreeLog() {
+    const lines = state.lastTreeLines || [];
+    let prunedCount = 0;
+    let terminalCount = 0;
+    let ttCount = 0;
+
+    for (const line of lines) {
+      const kind = classifyTreeLine(line);
+      if (kind === "pruned") prunedCount += 1;
+      else if (kind === "terminal") terminalCount += 1;
+      else if (kind === "tt") ttCount += 1;
+    }
+
+    countAllEl.textContent = String(lines.length);
+    countPrunedEl.textContent = String(prunedCount);
+    countTerminalEl.textContent = String(terminalCount);
+    countTtEl.textContent = String(ttCount);
+
+    treeLogEl.innerHTML = "";
+    if (lines.length === 0) {
+      treeLogEl.textContent = "Waiting for the first AI move to record search nodes.";
+      return;
+    }
+
+    const filtered = lines.filter((line) => {
+      if (state.treeFilter === "all") return true;
+      return classifyTreeLine(line) === state.treeFilter;
+    });
+
+    if (filtered.length === 0) {
+      treeLogEl.textContent = `No ${state.treeFilter} nodes recorded in this search.`;
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const line of filtered) {
+      const kind = classifyTreeLine(line);
+      const span = document.createElement("span");
+      span.className = `tree-line is-${kind === "tt" ? "tt-hit" : kind}`;
+      span.textContent = line;
+      frag.appendChild(span);
+    }
+    treeLogEl.appendChild(frag);
+  }
+
+  function hideCompareStrip() {
+    compareStripEl.hidden = true;
+    cmpAbEl.textContent = "—";
+    cmpNoAbEl.textContent = "—";
+    cmpReductionEl.textContent = "—";
+    cmpSpeedupEl.textContent = "—";
   }
 
   function resetTelemetry() {
+    state.lastTelemetry = null;
+    state.lastTreeLines = [];
+    state.lastAiSnapshot = null;
+
     metricTimeEl.textContent = "—";
     metricNodesEl.textContent = "—";
     metricDepthEl.textContent = "—";
     metricScoreEl.textContent = "—";
+
     deckModeEl.textContent = state.usePruning ? "Alpha-Beta pruning" : "Unpruned Minimax";
     deckNodesEl.textContent = "0 nodes";
     deckLatencyEl.textContent = "—";
-    treeLogEl.textContent = "Waiting for the first AI move to record search nodes.";
+
+    hideCompareStrip();
+    renderTreeLog();
+    updateEvalBar(null);
   }
 
-  function updateTelemetry(data) {
+  function applyTelemetry(data) {
+    state.lastTelemetry = data;
+    state.lastTreeLines = Array.isArray(data.tree_lines) ? data.tree_lines.slice() : [];
+
     metricTimeEl.textContent = `${data.time_ms} ms`;
     metricNodesEl.textContent = data.nodes.toLocaleString();
     metricDepthEl.textContent = `K=${data.depth}`;
@@ -543,10 +896,55 @@
     deckNodesEl.textContent = `${data.nodes.toLocaleString()} nodes`;
     deckLatencyEl.textContent = `${data.time_ms} ms`;
 
-    if (Array.isArray(data.tree_lines) && data.tree_lines.length > 0) {
-      treeLogEl.textContent = data.tree_lines.join("\n");
-    } else {
-      treeLogEl.textContent = "No search nodes recorded for this move.";
+    renderTreeLog();
+    updateEvalBar(data.score);
+  }
+
+  async function runUnprunedComparison() {
+    const snap = state.lastAiSnapshot;
+    if (!snap || !snap.usedPruning || state.isThinking || state.isResetting) return;
+
+    compareBtn.disabled = true;
+    compareBtn.textContent = "Comparing...";
+
+    try {
+      const res = await fetch("/api/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          grid: snap.gridBeforeAi,
+          depth: snap.depth,
+          use_pruning: false,
+          include_tree: false,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || `Comparison failed (${res.status})`);
+      }
+
+      const unpruned = await res.json();
+      const abNodes = snap.abNodes;
+      const noAbNodes = unpruned.nodes;
+      const reductionPct =
+        noAbNodes > 0 ? Math.max(0, ((noAbNodes - abNodes) / noAbNodes) * 100) : 0;
+      const speedup =
+        snap.abTimeMs > 0 ? unpruned.time_ms / snap.abTimeMs : 1.0;
+
+      cmpAbEl.textContent = `${abNodes.toLocaleString()} nodes (${snap.abTimeMs} ms)`;
+      cmpNoAbEl.textContent = `${noAbNodes.toLocaleString()} nodes (${unpruned.time_ms} ms)`;
+      cmpReductionEl.textContent = `${reductionPct.toFixed(1)}% fewer nodes`;
+      cmpSpeedupEl.textContent = `${speedup.toFixed(2)}x`;
+      compareStripEl.hidden = false;
+    } catch (err) {
+      cmpAbEl.textContent = "Error";
+      cmpNoAbEl.textContent = err.message;
+      cmpReductionEl.textContent = "—";
+      cmpSpeedupEl.textContent = "—";
+      compareStripEl.hidden = false;
+    } finally {
+      compareBtn.textContent = "Compare vs. Unpruned";
+      updateBoardInteractivity();
     }
   }
 
@@ -556,12 +954,14 @@
     setStatus("AI is evaluating moves...", "thinking");
     startAiScan();
 
+    const gridBeforeAi = cloneGrid(state.grid);
+
     try {
       const res = await fetch("/api/move", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          grid: state.grid,
+          grid: gridBeforeAi,
           difficulty: state.difficulty,
           use_pruning: state.usePruning,
           include_tree: true,
@@ -580,22 +980,33 @@
       moveRailToken(data.move, AI, true);
       state.grid = data.grid;
       hideRailToken();
-      updateTelemetry(data);
+      hideCompareStrip();
+
+      state.lastAiSnapshot = {
+        gridBeforeAi,
+        depth: data.depth,
+        abNodes: data.nodes,
+        abTimeMs: data.time_ms,
+        usedPruning: data.use_pruning,
+      };
+      applyTelemetry(data);
 
       if (data.winner === AI) {
         state.gameOver = true;
+        state.lastOutcome = "ai";
         state.scores.ai += 1;
         updateScoreboard();
         setStatus("AI wins — four in a row.", "win-ai");
         renderDisc(data.row, data.move, AI, () => {
           if (expectedGameId === state.gameId) {
-            highlightWinningCells(data.winning_cells);
+            highlightWinningCells(data.winning_cells, false);
           }
         });
       } else {
         renderDisc(data.row, data.move, AI);
         if (data.is_draw) {
           state.gameOver = true;
+          state.lastOutcome = "draw";
           state.scores.draw += 1;
           updateScoreboard();
           setStatus("Draw game — board full.", "draw");
@@ -624,31 +1035,48 @@
     const row = getLandingRow(state.grid, col);
     if (row === -1) return;
 
+    state.history.push({
+      grid: cloneGrid(state.grid),
+      lastMove: state.lastMove ? { ...state.lastMove } : null,
+      evalScore: state.lastEvalScore,
+      treeLines: state.lastTreeLines.slice(),
+      telemetry: state.lastTelemetry ? { ...state.lastTelemetry } : null,
+      aiSnapshot: state.lastAiSnapshot
+        ? {
+            ...state.lastAiSnapshot,
+            gridBeforeAi: cloneGrid(state.lastAiSnapshot.gridBeforeAi),
+          }
+        : null,
+    });
+
     state.activeCol = col;
     state.grid[row][col] = HUMAN;
+    clearTargetSlotHighlight();
+    hideRailToken();
 
     const winCells = findWinningCells(state.grid);
     if (winCells.length === 4) {
       const winGameId = state.gameId;
       state.gameOver = true;
+      state.lastOutcome = "human";
       state.scores.human += 1;
       updateScoreboard();
+      updateEvalBar("-INF");
       updateBoardInteractivity();
       setStatus("You win — four in a row.", "win-human");
       renderDisc(row, col, HUMAN, () => {
         if (winGameId === state.gameId) {
-          highlightWinningCells(winCells);
+          highlightWinningCells(winCells, true);
         }
       });
-      hideRailToken();
       return;
     }
 
     renderDisc(row, col, HUMAN);
-    hideRailToken();
 
     if (isBoardFull(state.grid)) {
       state.gameOver = true;
+      state.lastOutcome = "draw";
       state.scores.draw += 1;
       updateScoreboard();
       updateBoardInteractivity();
@@ -659,14 +1087,55 @@
     requestAiMove(state.gameId);
   }
 
+  function undoLastTurn() {
+    if (state.isThinking || state.isResetting || state.history.length === 0) return;
+
+    stopAiScan();
+    hideRailToken();
+    state.gameId += 1;
+
+    if (state.gameOver && state.lastOutcome) {
+      if (state.lastOutcome === "human" && state.scores.human > 0) state.scores.human -= 1;
+      else if (state.lastOutcome === "ai" && state.scores.ai > 0) state.scores.ai -= 1;
+      else if (state.lastOutcome === "draw" && state.scores.draw > 0) state.scores.draw -= 1;
+      updateScoreboard();
+    }
+
+    const prev = state.history.pop();
+    state.grid = cloneGrid(prev.grid);
+    state.gameOver = false;
+    state.lastOutcome = null;
+
+    renderGridInstant(state.grid, prev.lastMove);
+    hideCompareStrip();
+
+    state.lastAiSnapshot = prev.aiSnapshot;
+    if (prev.telemetry) {
+      applyTelemetry(prev.telemetry);
+    } else {
+      resetTelemetry();
+      updateEvalBar(prev.evalScore);
+    }
+
+    setStatus("Your turn — select a column.", "human");
+    updateBoardInteractivity();
+    if (state.pointerInBoard || boardEl.matches(":hover")) {
+      setActiveColumn(state.activeCol);
+    }
+  }
+
   function startNewGame(animateCascade = true) {
     if (state.isResetting) return;
     stopAiScan();
     hideRailToken();
+    clearTargetSlotHighlight();
 
     state.gameId += 1;
     const targetGameId = state.gameId;
     state.grid = createEmptyGrid();
+    state.history = [];
+    state.lastMove = null;
+    state.lastOutcome = null;
     state.gameOver = false;
     state.isThinking = false;
 
@@ -690,6 +1159,11 @@
   }
 
   function handleKeydown(event) {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      undoLastTurn();
+      return;
+    }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const tag = event.target?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA") return;
@@ -707,6 +1181,9 @@
     } else if (event.key >= "1" && event.key <= "7") {
       event.preventDefault();
       handleColumnClick(Number(event.key) - 1);
+    } else if (event.key === "u" || event.key === "U") {
+      event.preventDefault();
+      undoLastTurn();
     } else if (event.key === "r" || event.key === "R") {
       event.preventDefault();
       startNewGame(true);
@@ -735,7 +1212,18 @@
       });
     }
 
+    undoBtn.addEventListener("click", undoLastTurn);
     clearBoardBtn.addEventListener("click", () => startNewGame(true));
+    compareBtn.addEventListener("click", runUnprunedComparison);
+
+    soundToggleBtn.addEventListener("click", () => {
+      state.soundEnabled = !state.soundEnabled;
+      soundToggleBtn.setAttribute("aria-pressed", String(state.soundEnabled));
+      soundToggleBtn.title = state.soundEnabled ? "Sound effects on" : "Sound effects muted";
+      soundIconOnEl.hidden = !state.soundEnabled;
+      soundIconOffEl.hidden = state.soundEnabled;
+      if (state.soundEnabled) playTone(520, 620, 0.06, 0.08, "sine", 0);
+    });
 
     inspectTreeBtn.addEventListener("click", () => {
       if (lenis) {
@@ -753,8 +1241,19 @@
       deckModeEl.textContent = state.usePruning ? "Alpha-Beta pruning" : "Unpruned Minimax";
     });
 
+    for (const btn of filterBtns) {
+      btn.addEventListener("click", () => {
+        state.treeFilter = btn.dataset.treeFilter;
+        for (const b of filterBtns) {
+          b.classList.toggle("is-active", b === btn);
+        }
+        renderTreeLog();
+      });
+    }
+
     window.addEventListener("scroll", updateDeckScrollProgress, { passive: true });
     window.addEventListener("resize", () => {
+      syncBoardFaceplate();
       if (state.gameOver) {
         const winCells = findWinningCells(state.grid);
         if (winCells.length === 4) drawWinningLine(winCells);
@@ -765,6 +1264,7 @@
 
   function init() {
     buildBoardDom();
+    syncBoardFaceplate();
     bindControls();
     initLenis();
     updateDeckScrollProgress();

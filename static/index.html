@@ -25,44 +25,109 @@
     <div class="page-frame">
       <section class="arena-grid" aria-label="Connect Four game arena">
         <div class="stage-column">
-          <div id="rail-track" class="rail-track" aria-hidden="true">
-            <div id="rail-token" class="rail-token human"></div>
-          </div>
+          <div class="board-assembly">
+            <div id="rail-track" class="rail-track" aria-hidden="true">
+              <div id="rail-token" class="rail-token human"></div>
+            </div>
 
-          <div id="board-frame" class="board-frame">
-            <div
-              id="board"
-              class="board"
-              role="grid"
-              aria-label="Connect Four 6 by 7 board"
-            >
+            <div class="eval-column" aria-label="Minimax position evaluation">
+              <div
+                id="eval-bar"
+                class="eval-bar"
+                role="meter"
+                aria-label="Position advantage"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="50"
+              >
+                <div id="eval-ai-fill" class="eval-ai-fill"></div>
+                <div class="eval-zero-tick" aria-hidden="true"></div>
+              </div>
+              <div id="eval-label" class="eval-label" title="Latest AI evaluation score">0</div>
+            </div>
+
+            <div id="board-frame" class="board-frame">
+              <div class="board-backplate" aria-hidden="true"></div>
+              <div id="disc-layer" class="disc-layer" aria-hidden="true"></div>
               <svg
-                id="win-svg"
-                class="win-svg"
+                id="board-faceplate"
+                class="board-faceplate"
                 aria-hidden="true"
                 focusable="false"
+              ></svg>
+              <div
+                id="board"
+                class="board"
+                role="grid"
+                aria-label="Connect Four 6 by 7 board"
               >
-                <line id="win-line" class="win-line" x1="0" y1="0" x2="0" y2="0" />
-              </svg>
+                <svg
+                  id="win-svg"
+                  class="win-svg"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <line id="win-line" class="win-line" x1="0" y1="0" x2="0" y2="0" />
+                </svg>
+              </div>
             </div>
-          </div>
 
-          <div class="frame-base" aria-hidden="true">
-            <div class="frame-foot left"></div>
-            <div id="release-bar" class="release-bar">
-              <span class="release-grip"></span>
+            <div class="frame-base" aria-hidden="true">
+              <div class="frame-foot left"></div>
+              <div id="release-bar" class="release-bar">
+                <span class="release-grip"></span>
+              </div>
+              <div class="frame-foot right"></div>
             </div>
-            <div class="frame-foot right"></div>
-          </div>
 
-          <div class="keyboard-hint">
-            Use columns 1–7 or arrow keys + Enter to drop a token, R to clear.
+            <div class="keyboard-hint">
+              Use columns 1–7 or arrow keys + Enter to drop, U to undo, R to clear.
+            </div>
           </div>
         </div>
 
         <aside class="command-rail" aria-label="Game controls and telemetry">
           <header class="rail-section rail-title">
-            <h1>Connect Four</h1>
+            <div class="title-row">
+              <h1>Connect Four</h1>
+              <button
+                type="button"
+                id="sound-toggle-btn"
+                class="sound-btn"
+                aria-pressed="true"
+                aria-label="Toggle board sound effects"
+                title="Sound effects on"
+              >
+                <svg id="sound-icon-on" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M2.5 6.25H5.2L8.75 3.25V12.75L5.2 9.75H2.5V6.25Z"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M11.2 5.3a4 4 0 0 1 0 5.4M13 3.6a6.4 6.4 0 0 1 0 8.8"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                  />
+                </svg>
+                <svg id="sound-icon-off" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" hidden>
+                  <path
+                    d="M2.5 6.25H5.2L8.75 3.25V12.75L5.2 9.75H2.5V6.25Z"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="m11.25 6 3.25 4m0-4-3.25 4"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </button>
+            </div>
             <p class="subtitle">Python Minimax and Alpha-Beta engine</p>
           </header>
 
@@ -126,6 +191,18 @@
           </div>
 
           <div class="rail-section action-row">
+            <button type="button" id="undo-btn" class="btn-secondary" disabled>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M6.25 4.25 2.75 7.5l3.5 3.25M3 7.5h6.25a3.75 3.75 0 1 1 0 7.5H7.5"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              Undo
+            </button>
             <button type="button" id="clear-board-btn" class="btn-primary">
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path
@@ -138,8 +215,8 @@
               </svg>
               Clear Board
             </button>
-            <button type="button" id="inspect-tree-btn" class="btn-secondary">
-              Inspect Tree
+            <button type="button" id="inspect-tree-btn" class="btn-secondary btn-span-2">
+              Inspect Search Tree
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path
                   d="M8 3.25v9.5m0 0-3.75-3.75M8 12.75l3.75-3.75"
@@ -201,6 +278,46 @@
             <span id="deck-mode" class="deck-stat">Alpha-Beta pruning</span>
             <span id="deck-nodes" class="deck-stat">0 nodes</span>
             <span id="deck-latency" class="deck-stat">—</span>
+          </div>
+        </div>
+
+        <div class="deck-toolbar">
+          <div class="tree-filters" role="group" aria-label="Filter search tree nodes">
+            <button type="button" class="filter-btn is-active" data-tree-filter="all">
+              All <span id="count-all" class="filter-count">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-tree-filter="pruned">
+              Pruned <span id="count-pruned" class="filter-count">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-tree-filter="terminal">
+              Terminal <span id="count-terminal" class="filter-count">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-tree-filter="tt">
+              TT Hits <span id="count-tt" class="filter-count">0</span>
+            </button>
+          </div>
+
+          <button type="button" id="compare-btn" class="btn-secondary compare-btn" disabled>
+            Compare vs. Unpruned
+          </button>
+        </div>
+
+        <div id="compare-strip" class="compare-strip" hidden>
+          <div class="compare-cell">
+            <span class="compare-label">Alpha-Beta</span>
+            <span id="cmp-ab" class="compare-value">—</span>
+          </div>
+          <div class="compare-cell">
+            <span class="compare-label">Unpruned Minimax</span>
+            <span id="cmp-noab" class="compare-value">—</span>
+          </div>
+          <div class="compare-cell">
+            <span class="compare-label">Node Reduction</span>
+            <span id="cmp-reduction" class="compare-value is-highlight">—</span>
+          </div>
+          <div class="compare-cell">
+            <span class="compare-label">Speedup</span>
+            <span id="cmp-speedup" class="compare-value is-highlight">—</span>
           </div>
         </div>
 
