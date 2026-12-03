@@ -9,8 +9,42 @@ A tactile web interface for the Python Connect Four AI engine from [`omarbadrJr/
   - **Easy** (`depth = 2`)
   - **Medium** (`depth = 4`)
   - **Hard** (`depth = 5`)
-- **Playable Tabletop UI:** Column hover preview, physics-inspired disc drop animations via **anime.js**, smooth scrolling via **Lenis**, winning 4-in-a-row highlights, and **You First / AI First** mode.
-- **Under the Hood Inspector (Optional):** Toggleable panel showing last move latency (`ms`), nodes expanded, search depth, evaluation score, Alpha-Beta pruning on/off switch, and the captured Minimax decision tree.
+- **Physical Tabletop UI:** SVG cutout faceplate so discs drop inside the column slots, sliding magnetic preview rail, target landing-cell highlight, Web Audio synth effects, 2-ply Undo (`U` / `Ctrl+Z`), live vertical evaluation bar, and **You / AI** first-move selection, animated with **anime.js** and **Lenis**.
+- **Interactive Search Tree Deck:** Collapsible **Visual Tree** diagram with SVG Bézier edges (plus **Raw Log** toggle), node filters (`All`, `Pruned`, `Terminal`, `TT Hits`), live telemetry, and one-click **Compare vs. Unpruned** benchmarking.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Browser["Browser UI (static/)"]
+        UI["Board Faceplate & Command Rail"]
+        Anim["anime.js & Lenis Motion"]
+        Deck["Visual Search Tree Deck & Eval Bar"]
+    end
+
+    subgraph Server["FastAPI Server (app.py)"]
+        API["POST /api/move"]
+        Helper["Validation, Score Sanitizer & Win Cells"]
+    end
+
+    subgraph Engine["Python AI Engine (ai/)"]
+        Board["Board (6x7 State)"]
+        Search["Minimax (Alpha-Beta / Unpruned)"]
+        Heuristic["Heuristic Evaluator"]
+        Recorder["TreeRecorder (Search Log)"]
+    end
+
+    UI -->|"Drop human disc & POST grid"| API
+    API --> Helper
+    Helper --> Board
+    Board --> Search
+    Search --> Heuristic
+    Search --> Recorder
+    Search -->|"Chosen col, score, timing & tree_lines"| API
+    API -->|"JSON response"| Anim
+    Anim --> UI
+    API -->|"Telemetry & tree_lines"| Deck
+```
 
 ## Getting Started
 
