@@ -780,6 +780,12 @@ body {
   border: 1px solid var(--rule);
   border-radius: 12px;
   overflow: hidden;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.tree-deck.is-focused {
+  border-color: var(--board);
+  box-shadow: 0 0 0 3px rgba(18, 52, 88, 0.14);
 }
 
 .deck-progress-track {
@@ -942,6 +948,7 @@ body {
 .tree-log {
   margin: 0;
   padding: 18px 22px;
+  min-height: 200px;
   max-height: 360px;
   overflow: auto;
   font-family: var(--font-mono);

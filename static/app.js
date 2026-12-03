@@ -197,6 +197,13 @@
     deckProgressEl.style.width = `${pct.toFixed(1)}%`;
   }
 
+  function refreshScrollBounds() {
+    if (lenis && typeof lenis.resize === "function") {
+      lenis.resize();
+    }
+    updateDeckScrollProgress();
+  }
+
   function buildBoardDom() {
     const oldCells = boardEl.querySelectorAll(".cell");
     for (const c of oldCells) c.remove();
@@ -832,6 +839,7 @@
     treeLogEl.innerHTML = "";
     if (lines.length === 0) {
       treeLogEl.textContent = "Waiting for the first AI move to record search nodes.";
+      refreshScrollBounds();
       return;
     }
 
@@ -842,6 +850,7 @@
 
     if (filtered.length === 0) {
       treeLogEl.textContent = `No ${state.treeFilter} nodes recorded in this search.`;
+      refreshScrollBounds();
       return;
     }
 
@@ -854,6 +863,7 @@
       frag.appendChild(span);
     }
     treeLogEl.appendChild(frag);
+    refreshScrollBounds();
   }
 
   function hideCompareStrip() {
@@ -862,6 +872,7 @@
     cmpNoAbEl.textContent = "—";
     cmpReductionEl.textContent = "—";
     cmpSpeedupEl.textContent = "—";
+    refreshScrollBounds();
   }
 
   function resetTelemetry() {
@@ -886,6 +897,18 @@
   function applyTelemetry(data) {
     state.lastTelemetry = data;
     state.lastTreeLines = Array.isArray(data.tree_lines) ? data.tree_lines.slice() : [];
+
+    if (state.treeFilter !== "all") {
+      const hasMatch = state.lastTreeLines.some(
+        (line) => classifyTreeLine(line) === state.treeFilter
+      );
+      if (!hasMatch) {
+        state.treeFilter = "all";
+        for (const b of filterBtns) {
+          b.classList.toggle("is-active", b.dataset.treeFilter === "all");
+        }
+      }
+    }
 
     metricTimeEl.textContent = `${data.time_ms} ms`;
     metricNodesEl.textContent = data.nodes.toLocaleString();
@@ -936,12 +959,14 @@
       cmpReductionEl.textContent = `${reductionPct.toFixed(1)}% fewer nodes`;
       cmpSpeedupEl.textContent = `${speedup.toFixed(2)}x`;
       compareStripEl.hidden = false;
+      refreshScrollBounds();
     } catch (err) {
       cmpAbEl.textContent = "Error";
       cmpNoAbEl.textContent = err.message;
       cmpReductionEl.textContent = "—";
       cmpSpeedupEl.textContent = "—";
       compareStripEl.hidden = false;
+      refreshScrollBounds();
     } finally {
       compareBtn.textContent = "Compare vs. Unpruned";
       updateBoardInteractivity();
@@ -1226,8 +1251,12 @@
     });
 
     inspectTreeBtn.addEventListener("click", () => {
+      refreshScrollBounds();
+      treeDeckEl.classList.add("is-focused");
+      window.setTimeout(() => treeDeckEl.classList.remove("is-focused"), 750);
+
       if (lenis) {
-        lenis.scrollTo(treeDeckEl, { offset: -16 });
+        lenis.scrollTo(treeDeckEl, { offset: -16, force: true });
       } else {
         treeDeckEl.scrollIntoView({
           behavior: prefersReducedMotion() ? "auto" : "smooth",
