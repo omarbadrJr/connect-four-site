@@ -12,6 +12,8 @@
     starter: "human",
     usePruning: true,
     soundEnabled: true,
+    engineMode: "detecting",
+    engineReady: false,
     isThinking: false,
     isResetting: false,
     gameOver: false,
@@ -108,6 +110,9 @@
   let lenis = null;
   let scanTimer = null;
   let audioCtx = null;
+  let pyodideWorker = null;
+  let workerMsgId = 0;
+  const pendingWorkerMoves = new Map();
 
   function createEmptyGrid() {
     return Array.from({ length: ROWS }, () => Array(COLS).fill(EMPTY));
@@ -804,8 +809,8 @@
   }
 
   function updateBoardInteractivity() {
-    const locked = state.isThinking || state.gameOver || state.isResetting;
-    boardEl.classList.toggle("is-locked", state.isThinking);
+    const locked = !state.engineReady || state.isThinking || state.gameOver || state.isResetting;
+    boardEl.classList.toggle("is-locked", !state.engineReady || state.isThinking);
 
     for (let r = 0; r < ROWS; r += 1) {
       for (let c = 0; c < COLS; c += 1) {
@@ -814,8 +819,10 @@
       }
     }
 
-    undoBtn.disabled = state.isThinking || state.isResetting || state.history.length === 0;
+    undoBtn.disabled =
+      !state.engineReady || state.isThinking || state.isResetting || state.history.length === 0;
     compareBtn.disabled =
+      !state.engineReady ||
       state.isThinking ||
       state.isResetting ||
       !state.lastAiSnapshot ||
@@ -1299,30 +1306,98 @@
     updateEvalBar(data.score);
   }
 
+  async function computeMove(payload) {
+    if (state.engineMode === "pyodide") {
+      if (!pyodideWorker) {
+        throw new Error("Python Web Worker is not initialized");
+      }
+      const id = ++workerMsgId;
+      return new Promise((resolve, reject) => {
+        pendingWorkerMoves.set(id, { resolve, reject });
+        pyodideWorker.postMessage({ type: "move", id, payload });
+      });
+    }
+
+    const res = await fetch("api/move", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.detail || `Server error (${res.status})`);
+    }
+
+    return res.json();
+  }
+
+  async function detectEngineMode() {
+    state.engineReady = false;
+    updateBoardInteractivity();
+
+    if (!window.location.hostname.endsWith(".github.io")) {
+      try {
+        const res = await fetch("api/health", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data.status === "ok") {
+            state.engineMode = "api";
+            state.engineReady = true;
+            startNewGame(false);
+            return;
+          }
+        }
+      } catch {
+        // Static hosting without FastAPI falls back to Pyodide
+      }
+    }
+
+    state.engineMode = "pyodide";
+    setStatus("Loading Python AI engine...", "thinking");
+
+    pyodideWorker = new Worker("static/pyodide-worker.js");
+    pyodideWorker.onmessage = (event) => {
+      const msg = event.data || {};
+      if (msg.type === "ready") {
+        state.engineReady = true;
+        startNewGame(false);
+      } else if (msg.type === "init-error") {
+        setStatus(`Failed to load Python engine: ${msg.message}`, "draw");
+      } else if (msg.type === "result") {
+        const pending = pendingWorkerMoves.get(msg.id);
+        if (pending) {
+          pendingWorkerMoves.delete(msg.id);
+          pending.resolve(msg.data);
+        }
+      } else if (msg.type === "error") {
+        const pending = pendingWorkerMoves.get(msg.id);
+        if (pending) {
+          pendingWorkerMoves.delete(msg.id);
+          pending.reject(new Error(msg.message || "Pyodide computation failed"));
+        }
+      }
+    };
+    pyodideWorker.onerror = (err) => {
+      setStatus(`Python worker error: ${err.message || "failed to start"}`, "draw");
+    };
+    pyodideWorker.postMessage({ type: "init" });
+  }
+
   async function runUnprunedComparison() {
     const snap = state.lastAiSnapshot;
-    if (!snap || !snap.usedPruning || state.isThinking || state.isResetting) return;
+    if (!state.engineReady || !snap || !snap.usedPruning || state.isThinking || state.isResetting) return;
 
     compareBtn.disabled = true;
     compareBtn.textContent = "Comparing...";
 
     try {
-      const res = await fetch("/api/move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          grid: snap.gridBeforeAi,
-          depth: snap.depth,
-          use_pruning: false,
-          include_tree: false,
-        }),
+      const unpruned = await computeMove({
+        grid: snap.gridBeforeAi,
+        depth: snap.depth,
+        use_pruning: false,
+        include_tree: false,
       });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody.detail || `Comparison failed (${res.status})`);
-      }
-
-      const unpruned = await res.json();
       const abNodes = snap.abNodes;
       const noAbNodes = unpruned.nodes;
       const reductionPct =
@@ -1358,23 +1433,12 @@
     const gridBeforeAi = cloneGrid(state.grid);
 
     try {
-      const res = await fetch("/api/move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          grid: gridBeforeAi,
-          difficulty: state.difficulty,
-          use_pruning: state.usePruning,
-          include_tree: true,
-        }),
+      const data = await computeMove({
+        grid: gridBeforeAi,
+        difficulty: state.difficulty,
+        use_pruning: state.usePruning,
+        include_tree: true,
       });
-
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody.detail || `Server error (${res.status})`);
-      }
-
-      const data = await res.json();
       if (expectedGameId !== state.gameId) return;
 
       stopAiScan();
@@ -1432,7 +1496,7 @@
   }
 
   function handleColumnClick(col) {
-    if (state.isThinking || state.gameOver || state.isResetting) return;
+    if (!state.engineReady || state.isThinking || state.gameOver || state.isResetting) return;
     const row = getLandingRow(state.grid, col);
     if (row === -1) return;
 
@@ -1544,6 +1608,7 @@
       if (targetGameId !== state.gameId) return;
       resetTelemetry();
       updateBoardInteractivity();
+      if (!state.engineReady) return;
       if (state.starter === "ai") {
         requestAiMove(targetGameId);
       } else {
@@ -1693,7 +1758,7 @@
     bindControls();
     initLenis();
     updateDeckScrollProgress();
-    startNewGame(false);
+    detectEngineMode();
   }
 
   document.addEventListener("DOMContentLoaded", init);

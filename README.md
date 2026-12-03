@@ -1,6 +1,8 @@
 # Connect Four AI — Web Interface
 
-A tactile web interface for the Python Connect Four AI engine from [`omarbadrJr/connect-four-ai-algorithm`](https://github.com/omarbadrJr/connect-four-ai-algorithm), powered by FastAPI, `uv`, **Lenis**, and **anime.js**.
+A tactile web interface for the Python Connect Four AI engine from [`omarbadrJr/connect-four-ai-algorithm`](https://github.com/omarbadrJr/connect-four-ai-algorithm), powered by FastAPI, `uv`, **Lenis**, and **anime.js** (with automatic **Pyodide** Web Worker fallback for static GitHub Pages hosting).
+
+**Live Demo (GitHub Pages):** [https://omarbadrjr.github.io/connect-four-site/](https://omarbadrjr.github.io/connect-four-site/)
 
 ## Features
 
