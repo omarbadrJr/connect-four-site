@@ -24,7 +24,9 @@
     lastTelemetry: null,
     lastAiSnapshot: null,
     lastOutcome: null,
+    treeView: "visual",
     treeFilter: "all",
+    parsedTree: null,
     history: [],
     scores: {
       human: 0,
@@ -75,8 +77,18 @@
   const deckModeEl = document.getElementById("deck-mode");
   const deckNodesEl = document.getElementById("deck-nodes");
   const deckLatencyEl = document.getElementById("deck-latency");
+  const treeVisualShellEl = document.getElementById("tree-visual-shell");
+  const treeEmptyEl = document.getElementById("tree-empty");
+  const treeCanvasEl = document.getElementById("tree-canvas");
+  const treeEdgesEl = document.getElementById("tree-edges");
+  const treeNodesEl = document.getElementById("tree-nodes");
+  const treeLogShellEl = document.getElementById("tree-log-shell");
   const treeLogEl = document.getElementById("tree-log");
 
+  const treeViewBtns = Array.from(document.querySelectorAll("[data-tree-view]"));
+  const treeExpandControlsEl = document.getElementById("tree-expand-controls");
+  const treeExpandBtn = document.getElementById("tree-expand-btn");
+  const treeCollapseBtn = document.getElementById("tree-collapse-btn");
   const filterBtns = Array.from(document.querySelectorAll("[data-tree-filter]"));
   const countAllEl = document.getElementById("count-all");
   const countPrunedEl = document.getElementById("count-pruned");
@@ -818,6 +830,366 @@
     return "default";
   }
 
+  function parseTreeLines(lines, bestCol) {
+    if (!Array.isArray(lines) || lines.length === 0) return null;
+
+    let root = null;
+    const stack = [];
+    let nextId = 1;
+
+    const lineRegex = /^(ENTER|EXIT|LEAF|TERMINAL|IMMEDIATE|TT-HIT)\s*\|\s*col=([^\s|]+)\s*\|\s*val=([^\s(]+)(?:\s*\(a=([^,]+),\s*b=([^)]+)\))?/;
+    const prunedRegex = /^PRUNED\s*\|\s*a=([^\s|]+)\s*\|\s*b=(.+)$/;
+
+    for (const raw of lines) {
+      const leadingSpaces = raw.match(/^ */)[0].length;
+      const level = Math.floor(leadingSpaces / 2);
+      const trimmed = raw.trim();
+
+      if (!trimmed || trimmed.startsWith("child |") || trimmed.startsWith("...")) {
+        continue;
+      }
+
+      const prunedMatch = trimmed.match(prunedRegex);
+      if (prunedMatch) {
+        const node = {
+          id: nextId += 1,
+          level,
+          label: "PRUNED",
+          kind: "pruned",
+          col: null,
+          val: "Cutoff",
+          alpha: prunedMatch[1].trim(),
+          beta: prunedMatch[2].trim(),
+          children: [],
+          expanded: false,
+          isBestPath: false,
+        };
+        const parent = stack[level - 1];
+        if (parent) parent.children.push(node);
+        continue;
+      }
+
+      const match = trimmed.match(lineRegex);
+      if (!match) continue;
+
+      const [, label, colStr, valStr, alphaStr, betaStr] = match;
+      const col = colStr === "None" ? null : Number(colStr);
+
+      if (label === "EXIT") {
+        const target = stack[level];
+        if (target) {
+          target.val = valStr;
+          if (alphaStr !== undefined) target.alpha = alphaStr.trim();
+          if (betaStr !== undefined) target.beta = betaStr.trim();
+          stack[level] = null;
+        }
+        continue;
+      }
+
+      let kind = "leaf";
+      if (label === "ENTER") {
+        kind = valStr === "MIN" ? "min" : "max";
+      } else if (label === "TERMINAL" || label === "IMMEDIATE") {
+        kind = "terminal";
+      } else if (label === "TT-HIT") {
+        kind = "tt";
+      }
+
+      const node = {
+        id: nextId += 1,
+        level,
+        label,
+        kind,
+        col,
+        val: valStr,
+        alpha: alphaStr ? alphaStr.trim() : null,
+        beta: betaStr ? betaStr.trim() : null,
+        children: [],
+        expanded: level < 1,
+        isBestPath: false,
+      };
+
+      if (level === 0 && !root) {
+        root = node;
+      } else {
+        const parent = stack[level - 1];
+        if (parent) parent.children.push(node);
+      }
+
+      if (label === "ENTER") {
+        stack[level] = node;
+      }
+    }
+
+    if (root) {
+      root.isBestPath = true;
+      if (bestCol !== null && bestCol !== undefined && root.children.length > 0) {
+        let current = root.children.find(
+          (ch) => ch.col !== null && ch.col === Number(bestCol)
+        );
+        while (current) {
+          current.isBestPath = true;
+          if (!current.children || current.children.length === 0) break;
+          const next = current.children.find(
+            (ch) => ch.kind !== "pruned" && ch.val === current.val
+          );
+          current = next || null;
+        }
+      }
+    }
+
+    return root;
+  }
+
+  function nodeMatchesFilter(node, filter) {
+    if (filter === "all") return true;
+    if (filter === "pruned") return node.kind === "pruned";
+    if (filter === "terminal") return node.kind === "terminal";
+    if (filter === "tt") return node.kind === "tt";
+    return true;
+  }
+
+  function computeFilterReach(node, filter) {
+    const selfMatch = nodeMatchesFilter(node, filter);
+    let childMatch = false;
+    for (const ch of node.children) {
+      if (computeFilterReach(ch, filter)) {
+        childMatch = true;
+      }
+    }
+    node._selfMatch = selfMatch;
+    node._hasMatch = selfMatch || childMatch;
+    return node._hasMatch;
+  }
+
+  function createTreeNodeElement(node, isExpanded, animateEntry) {
+    const branch = document.createElement("div");
+    branch.className = "tbranch";
+    branch.dataset.nodeId = String(node.id);
+
+    const card = document.createElement("button");
+    card.type = "button";
+    const expandable = node.children.length > 0;
+    const dimmed = state.treeFilter !== "all" && !node._selfMatch;
+
+    card.className = [
+      "tnode",
+      `is-${node.kind}`,
+      expandable ? "is-expandable" : "",
+      node.isBestPath ? "is-best-path" : "",
+      dimmed ? "is-dimmed" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    if (expandable) {
+      card.setAttribute("aria-expanded", String(isExpanded));
+    } else {
+      card.tabIndex = -1;
+    }
+
+    const top = document.createElement("div");
+    top.className = "tnode-top";
+
+    const role = document.createElement("span");
+    role.className = "tnode-role";
+    if (node.kind === "max") role.textContent = "MAX";
+    else if (node.kind === "min") role.textContent = "MIN";
+    else if (node.kind === "pruned") role.textContent = "PRUNED";
+    else if (node.kind === "tt") role.textContent = "TT-HIT";
+    else if (node.label === "IMMEDIATE") role.textContent = "WIN MOVE";
+    else if (node.label === "TERMINAL") role.textContent = "TERMINAL";
+    else role.textContent = "LEAF";
+
+    const colSpan = document.createElement("span");
+    colSpan.className = "tnode-col";
+    colSpan.textContent = node.col === null ? "Root" : `Col ${node.col + 1}`;
+
+    top.appendChild(role);
+    top.appendChild(colSpan);
+    card.appendChild(top);
+
+    const val = document.createElement("div");
+    val.className = "tnode-val";
+    if (node.val === "MAX" || node.val === "MIN") {
+      val.textContent = "…";
+    } else if (node.kind === "pruned") {
+      val.textContent = "Cutoff";
+    } else {
+      val.textContent = `val ${node.val}`;
+    }
+    card.appendChild(val);
+
+    const foot = document.createElement("div");
+    foot.className = "tnode-foot";
+
+    const bounds = document.createElement("span");
+    bounds.className = "tnode-bounds";
+    if (node.alpha !== null && node.beta !== null && node.alpha !== "N/A") {
+      bounds.textContent = `a=${node.alpha} b=${node.beta}`;
+    } else {
+      bounds.textContent = "unpruned";
+    }
+    foot.appendChild(bounds);
+
+    if (expandable) {
+      const toggle = document.createElement("span");
+      toggle.className = "tnode-toggle";
+      toggle.textContent = isExpanded ? "−" : `+${node.children.length}`;
+      foot.appendChild(toggle);
+
+      card.addEventListener("click", () => {
+        node.expanded = !node.expanded;
+        renderVisualTree(node.expanded ? node.id : null);
+      });
+    }
+
+    card.appendChild(foot);
+    branch.appendChild(card);
+
+    if (expandable && isExpanded) {
+      const childrenRow = document.createElement("div");
+      childrenRow.className = "tchildren";
+      for (const child of node.children) {
+        const childWillExpand =
+          state.treeFilter !== "all"
+            ? child.expanded || child.children.some((g) => g._hasMatch)
+            : child.expanded;
+        childrenRow.appendChild(
+          createTreeNodeElement(child, childWillExpand, animateEntry === node.id)
+        );
+      }
+      branch.appendChild(childrenRow);
+
+      if (animateEntry === node.id && !prefersReducedMotion() && hasAnime()) {
+        window.anime({
+          targets: Array.from(childrenRow.children),
+          opacity: [0, 1],
+          translateY: [-8, 0],
+          duration: 220,
+          delay: window.anime.stagger(25),
+          easing: "easeOutCubic",
+        });
+      }
+    }
+
+    return branch;
+  }
+
+  function drawTreeEdges() {
+    if (state.treeView !== "visual" || treeCanvasEl.hidden) return;
+    const canvasRect = treeCanvasEl.getBoundingClientRect();
+    if (!canvasRect.width || !canvasRect.height) return;
+
+    treeEdgesEl.setAttribute("viewBox", `0 0 ${canvasRect.width} ${canvasRect.height}`);
+    treeEdgesEl.innerHTML = "";
+
+    const branches = treeNodesEl.querySelectorAll(".tbranch");
+    for (const branch of branches) {
+      const childrenRow = branch.querySelector(":scope > .tchildren");
+      if (!childrenRow) continue;
+
+      const parentCard = branch.querySelector(":scope > .tnode");
+      if (!parentCard) continue;
+      const pRect = parentCard.getBoundingClientRect();
+      const px = pRect.left - canvasRect.left + pRect.width / 2;
+      const py = pRect.bottom - canvasRect.top;
+
+      const childBranches = childrenRow.querySelectorAll(":scope > .tbranch");
+      for (const childBranch of childBranches) {
+        const childCard = childBranch.querySelector(":scope > .tnode");
+        if (!childCard) continue;
+        const cRect = childCard.getBoundingClientRect();
+        const cx = cRect.left - canvasRect.left + cRect.width / 2;
+        const cy = cRect.top - canvasRect.top;
+        const midY = (py + cy) / 2;
+
+        const path = document.createElementNS(SVG_NS, "path");
+        path.setAttribute("d", `M ${px} ${py} C ${px} ${midY}, ${cx} ${midY}, ${cx} ${cy}`);
+
+        const isBest =
+          parentCard.classList.contains("is-best-path") &&
+          childCard.classList.contains("is-best-path");
+        const isPruned = childCard.classList.contains("is-pruned");
+        const isDimmed = childCard.classList.contains("is-dimmed");
+
+        path.setAttribute(
+          "class",
+          [
+            "tedge",
+            isBest ? "is-best" : "",
+            isPruned ? "is-pruned" : "",
+            isDimmed ? "is-dimmed" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
+        );
+        treeEdgesEl.appendChild(path);
+      }
+    }
+  }
+
+  function renderVisualTree(animateNodeId = null) {
+    treeNodesEl.innerHTML = "";
+    treeEdgesEl.innerHTML = "";
+
+    if (!state.parsedTree) {
+      treeEmptyEl.hidden = false;
+      treeCanvasEl.hidden = true;
+      refreshScrollBounds();
+      return;
+    }
+
+    treeEmptyEl.hidden = true;
+    treeCanvasEl.hidden = false;
+
+    if (state.treeFilter !== "all") {
+      computeFilterReach(state.parsedTree, state.treeFilter);
+    }
+
+    const rootExpanded =
+      state.treeFilter !== "all"
+        ? state.parsedTree.expanded || state.parsedTree.children.some((c) => c._hasMatch)
+        : state.parsedTree.expanded;
+
+    treeNodesEl.appendChild(
+      createTreeNodeElement(state.parsedTree, rootExpanded, animateNodeId)
+    );
+
+    refreshScrollBounds();
+    requestAnimationFrame(() => {
+      drawTreeEdges();
+    });
+  }
+
+  function setTreeExpandedDepth(maxExpandedLevel) {
+    if (!state.parsedTree) return;
+    function walk(node) {
+      if (node.children.length > 0) {
+        node.expanded = node.level < maxExpandedLevel;
+        for (const ch of node.children) walk(ch);
+      }
+    }
+    walk(state.parsedTree);
+    renderVisualTree();
+  }
+
+  function setTreeView(view) {
+    state.treeView = view;
+    for (const b of treeViewBtns) {
+      b.classList.toggle("is-active", b.dataset.treeView === view);
+    }
+    const isVisual = view === "visual";
+    treeVisualShellEl.hidden = !isVisual;
+    treeLogShellEl.hidden = isVisual;
+    treeExpandControlsEl.hidden = !isVisual;
+
+    refreshScrollBounds();
+    if (isVisual) {
+      requestAnimationFrame(() => drawTreeEdges());
+    }
+  }
+
   function renderTreeLog() {
     const lines = state.lastTreeLines || [];
     let prunedCount = 0;
@@ -879,6 +1251,7 @@
     state.lastTelemetry = null;
     state.lastTreeLines = [];
     state.lastAiSnapshot = null;
+    state.parsedTree = null;
 
     metricTimeEl.textContent = "—";
     metricNodesEl.textContent = "—";
@@ -891,12 +1264,14 @@
 
     hideCompareStrip();
     renderTreeLog();
+    renderVisualTree();
     updateEvalBar(null);
   }
 
   function applyTelemetry(data) {
     state.lastTelemetry = data;
     state.lastTreeLines = Array.isArray(data.tree_lines) ? data.tree_lines.slice() : [];
+    state.parsedTree = parseTreeLines(state.lastTreeLines, data.move);
 
     if (state.treeFilter !== "all") {
       const hasMatch = state.lastTreeLines.some(
@@ -920,6 +1295,7 @@
     deckLatencyEl.textContent = `${data.time_ms} ms`;
 
     renderTreeLog();
+    renderVisualTree();
     updateEvalBar(data.score);
   }
 
@@ -1270,6 +1646,24 @@
       deckModeEl.textContent = state.usePruning ? "Alpha-Beta pruning" : "Unpruned Minimax";
     });
 
+    for (const btn of treeViewBtns) {
+      btn.addEventListener("click", () => {
+        setTreeView(btn.dataset.treeView);
+      });
+    }
+
+    treeExpandBtn.addEventListener("click", () => {
+      if (!state.parsedTree) return;
+      const anyLevel1Collapsed = state.parsedTree.children.some(
+        (ch) => ch.children.length > 0 && !ch.expanded
+      );
+      setTreeExpandedDepth(anyLevel1Collapsed ? 2 : 3);
+    });
+
+    treeCollapseBtn.addEventListener("click", () => {
+      setTreeExpandedDepth(1);
+    });
+
     for (const btn of filterBtns) {
       btn.addEventListener("click", () => {
         state.treeFilter = btn.dataset.treeFilter;
@@ -1277,12 +1671,14 @@
           b.classList.toggle("is-active", b === btn);
         }
         renderTreeLog();
+        renderVisualTree();
       });
     }
 
     window.addEventListener("scroll", updateDeckScrollProgress, { passive: true });
     window.addEventListener("resize", () => {
       syncBoardFaceplate();
+      drawTreeEdges();
       if (state.gameOver) {
         const winCells = findWinningCells(state.grid);
         if (winCells.length === 4) drawWinningLine(winCells);

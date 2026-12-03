@@ -282,19 +282,39 @@
         </div>
 
         <div class="deck-toolbar">
-          <div class="tree-filters" role="group" aria-label="Filter search tree nodes">
-            <button type="button" class="filter-btn is-active" data-tree-filter="all">
-              All <span id="count-all" class="filter-count">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-tree-filter="pruned">
-              Pruned <span id="count-pruned" class="filter-count">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-tree-filter="terminal">
-              Terminal <span id="count-terminal" class="filter-count">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-tree-filter="tt">
-              TT Hits <span id="count-tt" class="filter-count">0</span>
-            </button>
+          <div class="toolbar-left">
+            <div class="tree-view-toggle" role="group" aria-label="Search tree view">
+              <button type="button" class="filter-btn is-active" data-tree-view="visual">
+                Visual Tree
+              </button>
+              <button type="button" class="filter-btn" data-tree-view="raw">
+                Raw Log
+              </button>
+            </div>
+
+            <div id="tree-expand-controls" class="tree-expand-controls">
+              <button type="button" id="tree-expand-btn" class="btn-secondary compact-btn">
+                Expand
+              </button>
+              <button type="button" id="tree-collapse-btn" class="btn-secondary compact-btn">
+                Collapse
+              </button>
+            </div>
+
+            <div class="tree-filters" role="group" aria-label="Filter search tree nodes">
+              <button type="button" class="filter-btn is-active" data-tree-filter="all">
+                All <span id="count-all" class="filter-count">0</span>
+              </button>
+              <button type="button" class="filter-btn" data-tree-filter="pruned">
+                Pruned <span id="count-pruned" class="filter-count">0</span>
+              </button>
+              <button type="button" class="filter-btn" data-tree-filter="terminal">
+                Terminal <span id="count-terminal" class="filter-count">0</span>
+              </button>
+              <button type="button" class="filter-btn" data-tree-filter="tt">
+                TT Hits <span id="count-tt" class="filter-count">0</span>
+              </button>
+            </div>
           </div>
 
           <button type="button" id="compare-btn" class="btn-secondary compare-btn" disabled>
@@ -321,7 +341,27 @@
           </div>
         </div>
 
-        <div class="tree-log-shell">
+        <div id="tree-visual-shell" class="tree-visual-shell">
+          <div class="tree-legend" aria-label="Tree node legend">
+            <span class="legend-chip"><span class="chip-swatch is-max"></span>MAX (AI)</span>
+            <span class="legend-chip"><span class="chip-swatch is-min"></span>MIN (You)</span>
+            <span class="legend-chip"><span class="chip-swatch is-leaf"></span>Leaf</span>
+            <span class="legend-chip"><span class="chip-swatch is-pruned"></span>Pruned Cutoff</span>
+            <span class="legend-chip"><span class="chip-swatch is-best"></span>Chosen Move</span>
+            <span class="legend-tip">Click any column node to expand or collapse its branch</span>
+          </div>
+          <div id="tree-viewport" class="tree-viewport" data-lenis-prevent>
+            <div id="tree-empty" class="tree-empty">
+              Waiting for the first AI move to render the visual search tree.
+            </div>
+            <div id="tree-canvas" class="tree-canvas" hidden>
+              <svg id="tree-edges" class="tree-edges" aria-hidden="true"></svg>
+              <div id="tree-nodes" class="tree-nodes"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="tree-log-shell" class="tree-log-shell" hidden>
           <pre id="tree-log" class="tree-log" data-lenis-prevent>Waiting for the first AI move to record search nodes.</pre>
         </div>
       </section>

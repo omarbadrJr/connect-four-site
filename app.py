@@ -28,7 +28,7 @@ DIFFICULTY_CONFIG: dict[str, tuple[int, float]] = {
     "hard": (5, 8.0),
 }
 
-MAX_TREE_LINES = 400
+MAX_TREE_LINES = 1500
 
 
 class MoveRequest(BaseModel):
