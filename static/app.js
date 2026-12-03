@@ -279,7 +279,7 @@
     return [];
   }
 
-  function renderDisc(row, col, player) {
+  function renderDisc(row, col, player, onLanded = null) {
     const cell = cellEls[row][col];
     cell.innerHTML = "";
     cell.classList.add("is-occupied");
@@ -290,6 +290,7 @@
 
     if (prefersReducedMotion() || !hasAnime()) {
       disc.style.opacity = "1";
+      if (onLanded) onLanded();
       return;
     }
 
@@ -299,7 +300,12 @@
     const duration = Math.round(190 + Math.sqrt(row + 1) * 95);
 
     window.anime
-      .timeline({ targets: disc })
+      .timeline({
+        targets: disc,
+        complete: () => {
+          if (onLanded) onLanded();
+        },
+      })
       .add({
         translateY: [startY, 0],
         scaleY: [1.03, 0.94],
@@ -396,6 +402,7 @@
     if (winningDiscs.length > 0 && !prefersReducedMotion() && hasAnime()) {
       window.anime({
         targets: winningDiscs,
+        translateY: 0,
         scale: [1, 1.07],
         duration: 460,
         delay: window.anime.stagger(55),
@@ -572,7 +579,6 @@
       stopAiScan();
       moveRailToken(data.move, AI, true);
       state.grid = data.grid;
-      renderDisc(data.row, data.move, AI);
       hideRailToken();
       updateTelemetry(data);
 
@@ -580,15 +586,22 @@
         state.gameOver = true;
         state.scores.ai += 1;
         updateScoreboard();
-        highlightWinningCells(data.winning_cells);
         setStatus("AI wins — four in a row.", "win-ai");
-      } else if (data.is_draw) {
-        state.gameOver = true;
-        state.scores.draw += 1;
-        updateScoreboard();
-        setStatus("Draw game — board full.", "draw");
+        renderDisc(data.row, data.move, AI, () => {
+          if (expectedGameId === state.gameId) {
+            highlightWinningCells(data.winning_cells);
+          }
+        });
       } else {
-        setStatus("Your turn — select a column.", "human");
+        renderDisc(data.row, data.move, AI);
+        if (data.is_draw) {
+          state.gameOver = true;
+          state.scores.draw += 1;
+          updateScoreboard();
+          setStatus("Draw game — board full.", "draw");
+        } else {
+          setStatus("Your turn — select a column.", "human");
+        }
       }
     } catch (err) {
       if (expectedGameId !== state.gameId) return;
@@ -613,19 +626,26 @@
 
     state.activeCol = col;
     state.grid[row][col] = HUMAN;
-    renderDisc(row, col, HUMAN);
-    hideRailToken();
 
     const winCells = findWinningCells(state.grid);
     if (winCells.length === 4) {
+      const winGameId = state.gameId;
       state.gameOver = true;
       state.scores.human += 1;
       updateScoreboard();
-      highlightWinningCells(winCells);
       updateBoardInteractivity();
       setStatus("You win — four in a row.", "win-human");
+      renderDisc(row, col, HUMAN, () => {
+        if (winGameId === state.gameId) {
+          highlightWinningCells(winCells);
+        }
+      });
+      hideRailToken();
       return;
     }
+
+    renderDisc(row, col, HUMAN);
+    hideRailToken();
 
     if (isBoardFull(state.grid)) {
       state.gameOver = true;
