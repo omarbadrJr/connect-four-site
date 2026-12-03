@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Connect Four — Python Minimax &amp; Alpha-Beta</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script src="https://unpkg.com/lenis@1.1.18/dist/lenis.min.js" defer></script>
+    <script
+      src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.2/anime.min.js"
+      defer
+    ></script>
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="site-header anim-enter">
+        <div class="title-block">
+          <div class="eyebrow">Tabletop Strategy</div>
+          <h1>Connect Four</h1>
+          <p class="subtitle">Python Minimax &amp; Alpha-Beta Engine</p>
+        </div>
+        <div class="legend" aria-label="Player disc colors">
+          <span class="legend-item">
+            <span class="legend-dot human" aria-hidden="true"></span>
+            You
+          </span>
+          <span class="legend-item">
+            <span class="legend-dot ai" aria-hidden="true"></span>
+            AI
+          </span>
+        </div>
+      </header>
+
+      <section class="controls-card anim-enter" aria-label="Game controls">
+        <div class="control-group">
+          <span class="control-label">Difficulty</span>
+          <div class="pill-group" role="group" aria-label="Difficulty level">
+            <button type="button" class="pill-btn" data-difficulty="easy">Easy</button>
+            <button type="button" class="pill-btn is-active" data-difficulty="medium">
+              Medium
+            </button>
+            <button type="button" class="pill-btn" data-difficulty="hard">Hard</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <span class="control-label">First Move</span>
+          <div class="pill-group" role="group" aria-label="First player">
+            <button type="button" class="pill-btn is-active" data-starter="human">
+              You First
+            </button>
+            <button type="button" class="pill-btn" data-starter="ai">AI First</button>
+          </div>
+        </div>
+
+        <div class="control-actions">
+          <button type="button" id="new-game-btn" class="action-btn primary">
+            New Game
+          </button>
+          <button
+            type="button"
+            id="inspector-toggle-btn"
+            class="action-btn secondary"
+            aria-expanded="false"
+            aria-controls="inspector-panel"
+          >
+            Under the Hood
+          </button>
+        </div>
+      </section>
+
+      <main class="game-stage anim-enter">
+        <div id="status-banner" class="status-banner" role="status" aria-live="polite">
+          <span id="status-dot" class="status-dot human" aria-hidden="true"></span>
+          <span id="status-text">Your turn — pick a column to drop a disc.</span>
+        </div>
+
+        <div class="board-wrapper">
+          <div id="hover-row" class="hover-row" aria-hidden="true"></div>
+          <div
+            id="board"
+            class="board"
+            role="grid"
+            aria-label="Connect Four 6 by 7 board"
+          ></div>
+          <div class="board-stand" aria-hidden="true"></div>
+        </div>
+      </main>
+
+      <section
+        id="inspector-panel"
+        class="inspector-panel"
+        aria-label="AI search inspector"
+        hidden
+      >
+        <div class="inspector-header">
+          <div>
+            <h2>Under the Hood</h2>
+            <p class="inspector-subtitle">
+              Live telemetry from the Python <code>Minimax</code> search engine
+            </p>
+          </div>
+
+          <label class="switch-control" for="pruning-toggle">
+            <input type="checkbox" id="pruning-toggle" checked />
+            <span class="switch-track" aria-hidden="true">
+              <span class="switch-thumb"></span>
+            </span>
+            <span id="pruning-label" class="switch-label">Alpha-Beta Pruning: On</span>
+          </label>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <span class="metric-label">Last Move Time</span>
+            <span id="metric-time" class="metric-value">—</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Nodes Expanded</span>
+            <span id="metric-nodes" class="metric-value">—</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Search Depth</span>
+            <span id="metric-depth" class="metric-value">—</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Eval Score</span>
+            <span id="metric-score" class="metric-value">—</span>
+          </div>
+        </div>
+
+        <div class="tree-box">
+          <div class="tree-box-header">
+            <span>Minimax Decision Tree</span>
+            <span id="tree-meta" class="tree-meta">Waiting for AI move</span>
+          </div>
+          <pre id="tree-log" class="tree-log" data-lenis-prevent>No search recorded yet. Make a move to inspect the tree.</pre>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>
