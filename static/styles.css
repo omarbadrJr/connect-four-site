@@ -88,12 +88,13 @@ body {
 
 .rail-token {
   position: absolute;
-  top: 50%;
+  top: 0;
+  bottom: 0;
   left: 0;
+  margin: auto 0;
   width: calc(var(--cell-size) * 0.78);
   height: calc(var(--cell-size) * 0.78);
   border-radius: 50%;
-  transform: translate3d(0, -50%, 0);
   opacity: 0;
   pointer-events: none;
   will-change: transform, opacity;

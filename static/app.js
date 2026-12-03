@@ -13,6 +13,7 @@
     isThinking: false,
     isResetting: false,
     gameOver: false,
+    pointerInBoard: false,
     activeCol: 3,
     gameId: 0,
     scores: {
@@ -123,7 +124,12 @@
       cellEls.push(rowCells);
     }
 
+    boardEl.addEventListener("mouseenter", () => {
+      state.pointerInBoard = true;
+    });
+
     boardEl.addEventListener("mouseleave", () => {
+      state.pointerInBoard = false;
       if (!state.isThinking && !state.gameOver) {
         hideRailToken();
       }
@@ -144,17 +150,23 @@
     railTokenEl.classList.remove("human", "ai");
     railTokenEl.classList.add(player === AI ? "ai" : "human");
 
+    if (hasAnime()) {
+      window.anime.remove(railTokenEl);
+    }
+
     if (prefersReducedMotion() || !hasAnime() || instant) {
-      railTokenEl.style.transform = `translate3d(${x}px, -50%, 0)`;
-      railTokenEl.style.opacity = "1";
+      if (hasAnime()) {
+        window.anime.set(railTokenEl, { translateX: x, opacity: 1 });
+      } else {
+        railTokenEl.style.transform = `translateX(${x}px)`;
+        railTokenEl.style.opacity = "1";
+      }
       return;
     }
 
-    window.anime.remove(railTokenEl);
     window.anime({
       targets: railTokenEl,
       translateX: x,
-      translateY: ["-50%", "-50%"],
       opacity: 1,
       duration: 140,
       easing: "easeOutExpo",
@@ -587,6 +599,9 @@
       if (expectedGameId === state.gameId) {
         state.isThinking = false;
         updateBoardInteractivity();
+        if (!state.gameOver && (state.pointerInBoard || boardEl.matches(":hover"))) {
+          setActiveColumn(state.activeCol);
+        }
       }
     }
   }
